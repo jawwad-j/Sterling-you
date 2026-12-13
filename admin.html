@@ -1798,6 +1798,29 @@ if (tabId === 'contact-settings') {
     <p id="verify-bag-hint" class="text-[10px] font-bold"></p>
 </div>
 
+<div class="rounded-xl p-4 space-y-3" style="background:#F5ECE9;border:1px solid #E5D3CD">
+    <p class="text-[10px] font-bold uppercase tracking-widest" style="color:#B36A5E">Aldo Box (Optional)</p>
+    <select id="verify-box-type" onchange="window._boxTypeChanged()" class="w-full border rounded-lg p-2 text-xs font-bold outline-none bg-white" style="border-color:#E5D3CD">
+        <option value="aldo_box">Aldo Box — ৳250</option>
+        <option value="aldo_box_large">Aldo Box Large — ৳350</option>
+    </select>
+    <div class="grid grid-cols-3 gap-3 items-end">
+        <div>
+            <p class="text-[9px] font-bold text-gray-400 uppercase mb-1">Quantity</p>
+            <input type="number" id="verify-box-qty" min="0" value="0" oninput="recalcVerifyTotal(); if(typeof updateVerifyLogistics==='function') updateVerifyLogistics();" class="w-full border rounded-lg p-2 text-sm outline-none bg-white text-center font-bold" style="border-color:#E5D3CD">
+        </div>
+        <div>
+            <p class="text-[9px] font-bold text-gray-400 uppercase mb-1">Price each (৳)</p>
+            <input type="number" id="verify-box-price" min="0" oninput="recalcVerifyTotal(); if(typeof updateVerifyLogistics==='function') updateVerifyLogistics();" class="w-full border rounded-lg p-2 text-sm outline-none bg-white text-center font-bold" style="border-color:#E5D3CD">
+        </div>
+        <div class="bg-white rounded-lg p-2 text-center" style="border:1px solid #E5D3CD">
+            <p class="text-[9px] font-bold text-gray-400 uppercase mb-0.5">Box Total</p>
+            <p id="verify-box-total" class="text-sm font-bold text-[#322C2B]">—</p>
+        </div>
+    </div>
+    <p id="verify-box-hint" class="text-[10px] font-bold"></p>
+</div>
+
 <div class="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-3">
     <p class="text-[10px] font-bold text-amber-700 uppercase tracking-widest">Apply Discount (Optional)</p>
     <div class="grid grid-cols-3 gap-3 items-end">
@@ -2138,7 +2161,7 @@ if (tabId === 'contact-settings') {
 // The rest of the admin code is unchanged: reads get the costs merged back in, writes are split.
 (function () {
     const P_KEYS = ['purchasePrice', 'supplierShippingCost', 'stockLots'];
-    const O_TOP = ['shoppingBagCost', 'costsStampedAt', 'costsBackfilledAt'];
+    const O_TOP = ['shoppingBagCost', 'aldoBoxCost', 'costsStampedAt', 'costsBackfilledAt'];
     const O_ITEM = ['purchasePrice', 'supplierShippingCost', 'costSource'];
     const rawCollection = db.collection.bind(db);
     const rawBatch = db.batch.bind(db);
@@ -5184,6 +5207,13 @@ inv += '<div class="grand-total"><span>Grand Total:<\/span><span>৳' + fmt(fina
                 if (_bqEl) _bqEl.value = Number(order.shoppingBagQty) || 0;
                 if (_bpEl) _bpEl.value = (order.shoppingBagPrice !== undefined && order.shoppingBagPrice !== null)
                                          ? Number(order.shoppingBagPrice) : window.SHOPPING_BAG.defaultPrice;
+                const _xtEl = document.getElementById('verify-box-type');
+                const _xqEl = document.getElementById('verify-box-qty');
+                const _xpEl = document.getElementById('verify-box-price');
+                if (_xtEl) _xtEl.value = window.ALDO_BOXES[order.aldoBoxType] ? order.aldoBoxType : 'aldo_box';
+                if (_xqEl) _xqEl.value = Number(order.aldoBoxQty) || 0;
+                if (_xpEl) _xpEl.value = (order.aldoBoxPrice !== undefined && order.aldoBoxPrice !== null)
+                                         ? Number(order.aldoBoxPrice) : window._boxCfg(order.aldoBoxType).price;
                 document.getElementById('verify-new-total').innerText  = '—';
                 document.getElementById('verify-discount-msg').classList.add('hidden');
                 document.getElementById('verify-discount-msg').innerText = '';
@@ -5545,7 +5575,24 @@ window.recalcVerifyTotal = function() {
     }
 
     // ── Adjusted base (original total + shipping change + bag change) ──
-    const adjustedTotal = originalTotal + shippingDiff + bagDiff;
+    const box        = window._boxTotalsFrom('verify-box-qty', 'verify-box-price');
+    const boxDiff    = box.total - (Number(order.aldoBoxTotal) || 0);
+    const boxTotEl = document.getElementById('verify-box-total');
+    if (boxTotEl) boxTotEl.innerText = box.qty > 0 ? '\u09F3' + fmt(box.total) : '—';
+    const boxHintEl = document.getElementById('verify-box-hint');
+    if (boxHintEl) {
+        if (box.qty <= 0) { boxHintEl.innerText = ''; }
+        else if (box.price === 0) {
+            boxHintEl.innerText = 'Free box — cost \u09F3' + fmt(window._verifyBoxCost() * box.qty) + ' absorbed.';
+            boxHintEl.className = 'text-[10px] font-bold text-gray-500';
+        } else {
+            const boxMargin = Math.round((box.price - window._verifyBoxCost()) * box.qty * 100) / 100;
+            boxHintEl.innerText = (boxMargin >= 0 ? 'Box margin +\u09F3' : 'Selling below cost: \u09F3')
+                                  + fmt(Math.abs(boxMargin)) + ' (cost \u09F3' + fmt(window._verifyBoxCost()) + ' each)';
+            boxHintEl.className = 'text-[10px] font-bold ' + (boxMargin >= 0 ? 'text-green-600' : 'text-red-500');
+        }
+    }
+    const adjustedTotal = originalTotal + shippingDiff + bagDiff + boxDiff;
 
     // ── Update live total at top of modal ──
     if (liveTotalEl) {
@@ -5857,7 +5904,15 @@ if (newStatus === 'Confirmed' && typeof window._accStampOrderCosts === 'function
     catch (e) { console.warn('Cost stamping skipped:', e); }
 }
 // ── Adjusted total = original + shipping change + bag change ──
-        const adjustedBase = originalTotal + shippingDiffFinal + bagDiffFinal;
+        const boxFinal     = window._boxTotalsFrom('verify-box-qty', 'verify-box-price');
+        const boxDiffFinal = boxFinal.total - (Number(order.aldoBoxTotal) || 0);
+        updatePayload.aldoBoxType  = window._verifyBoxType();
+        updatePayload.aldoBoxQty   = boxFinal.qty;
+        updatePayload.aldoBoxPrice = boxFinal.price;
+        updatePayload.aldoBoxTotal = boxFinal.total;
+        updatePayload.aldoBoxCost  = Math.round(boxFinal.qty * window._verifyBoxCost() * 100) / 100;
+
+        const adjustedBase = originalTotal + shippingDiffFinal + bagDiffFinal + boxDiffFinal;
 
         if (shippingDiffFinal !== 0) {
             updatePayload.customerShippingFee      = editedShippingFinal;
@@ -8250,7 +8305,7 @@ console.log('Total weight calculated:', totalWeight);
     const discountVal   = Number(document.getElementById('verify-discount-value') ? document.getElementById('verify-discount-value').value : 0) || 0;
     let discountAmount  = 0;
     if (discountVal > 0) {
-        const adjustedForDiscount = originalTotal + shippingDiff + (window._bagTotalsFrom('verify-bag-qty','verify-bag-price').total - (Number(order.shoppingBagTotal) || 0));
+        const adjustedForDiscount = originalTotal + shippingDiff + (window._bagTotalsFrom('verify-bag-qty','verify-bag-price').total - (Number(order.shoppingBagTotal) || 0)) + (window._boxTotalsFrom('verify-box-qty','verify-box-price').total - (Number(order.aldoBoxTotal) || 0));
         discountAmount = discountType === 'percent'
             ? Math.round(adjustedForDiscount * (discountVal / 100) * 100) / 100
             : discountVal;
@@ -8259,7 +8314,8 @@ console.log('Total weight calculated:', totalWeight);
     // ── Live final total = original + shipping change - discount ──
     const _bagLive     = window._bagTotalsFrom('verify-bag-qty', 'verify-bag-price');
     const _bagDiffLive = _bagLive.total - (Number(order.shoppingBagTotal) || 0);
-    const liveTotal  = Math.round((originalTotal + shippingDiff + _bagDiffLive - discountAmount) * 100) / 100;
+    const _boxDiffLive = window._boxTotalsFrom('verify-box-qty','verify-box-price').total - (Number(order.aldoBoxTotal) || 0);
+    const liveTotal  = Math.round((originalTotal + shippingDiff + _bagDiffLive + _boxDiffLive - discountAmount) * 100) / 100;
     // Advance already paid by bKash is NOT collected on delivery — courier's COD fee
     // applies only to the cash actually collected from the customer.
     const advancePaidLive = Number(order.advancePaid) || 0;
@@ -11224,7 +11280,7 @@ window._buildShippingLabel = async function(oid, action) {
 
     let itemTotal = (order.items || []).reduce((s, i) => s + ((Number(i.price) || 0) * (Number(i.quantity) || 1)), 0);
     let shipping  = Number(order.customerShippingFee) || Number(order.shippingFee) || Number(order.shippingCost) || 0;
-    if (shipping === 0 && Number(order.totalAmount) > itemTotal) shipping = Number(order.totalAmount) - itemTotal;
+    if (shipping === 0 && Number(order.totalAmount) > itemTotal) shipping = Math.max(0, Number(order.totalAmount) - itemTotal - (Number(order.shoppingBagTotal) || 0) - (Number(order.aldoBoxTotal) || 0));
     const advancePaid       = Number(order.advancePaid) || 0;
     const collectableAmount = (Number(order.totalAmount) || (itemTotal + shipping)) - advancePaid;
     const logisticsPartner  = order.logisticsPartner || '\u2014';
@@ -11347,7 +11403,7 @@ var itemsHtml = (order.items || []).map(function(i) {
     }).join('');
 
     var shipping = Number(order.customerShippingFee) || Number(order.shippingFee) || Number(order.shippingCost) || 0;
-    if (shipping === 0 && Number(order.totalAmount) > itemTotal) shipping = Number(order.totalAmount) - itemTotal;
+    if (shipping === 0 && Number(order.totalAmount) > itemTotal) shipping = Math.max(0, Number(order.totalAmount) - itemTotal - (Number(order.shoppingBagTotal) || 0) - (Number(order.aldoBoxTotal) || 0));
     const orderLevelDiscount = (Number(order.discountAmount) || 0) > 0 ? Number(order.discountAmount) : 0;
     const grandTotal = Number(order.totalAmount) || 0;
     const advancePaid = Number(order.advancePaid) || 0;
@@ -11399,6 +11455,10 @@ pos += '<\/div>';
     pos += '<div class="divider"><\/div>';
     pos += '<table>';
     pos += '<tr><td class="label">Subtotal<\/td><td style="text-align:right">\u09F3' + fmt(itemTotal) + '<\/td><\/tr>';
+    const _pBagQty = Number(order.shoppingBagQty) || 0, _pBagTot = Number(order.shoppingBagTotal) || 0;
+    if (_pBagQty > 0) pos += '<tr><td class="label">Shopping Bag (' + _pBagQty + ' x \u09F3' + fmt(Number(order.shoppingBagPrice) || 0) + ')<\/td><td style="text-align:right">' + (_pBagTot > 0 ? '\u09F3' + fmt(_pBagTot) : 'FREE') + '<\/td><\/tr>';
+    const _pBoxQty = Number(order.aldoBoxQty) || 0, _pBoxTot = Number(order.aldoBoxTotal) || 0;
+    if (_pBoxQty > 0) pos += '<tr><td class="label">' + (order.aldoBoxType === 'aldo_box_large' ? 'Aldo Box Large' : 'Aldo Box') + ' (' + _pBoxQty + ' x \u09F3' + fmt(Number(order.aldoBoxPrice) || 0) + ')<\/td><td style="text-align:right">' + (_pBoxTot > 0 ? '\u09F3' + fmt(_pBoxTot) : 'FREE') + '<\/td><\/tr>';
     if (orderLevelDiscount > 0) pos += '<tr><td class="label">Discount<\/td><td style="text-align:right">-\u09F3' + fmt(orderLevelDiscount) + '<\/td><\/tr>';
     pos += '<tr><td class="label">Shipping<\/td><td style="text-align:right">\u09F3' + fmt(shipping) + '<\/td><\/tr>';
     pos += '<\/table>';
@@ -11800,6 +11860,26 @@ window._selectedPreorderIds  = new Set();
 window._poEditId             = null;
 window._poEditItems          = [];
 window.SHOPPING_BAG          = { defaultPrice: 200, cost: 217 };
+
+// ── ALDO BOX: two types. Change the numbers here if a price or cost changes ──
+window.ALDO_BOXES = {
+    aldo_box:       { label: 'Aldo Box',       price: 250, cost: 192.5 },
+    aldo_box_large: { label: 'Aldo Box Large', price: 350, cost: 300   }
+};
+window._boxCfg = function(type) { return window.ALDO_BOXES[type] || window.ALDO_BOXES.aldo_box; };
+window._verifyBoxType = function() { const el = document.getElementById('verify-box-type'); return (el && window.ALDO_BOXES[el.value]) ? el.value : 'aldo_box'; };
+window._verifyBoxCost = function() { return window._boxCfg(window._verifyBoxType()).cost; };
+window._boxTotalsFrom = function(qtyEl, priceEl) {
+    const qty   = Math.max(0, Number(document.getElementById(qtyEl) ? document.getElementById(qtyEl).value : 0) || 0);
+    const price = Math.max(0, Number(document.getElementById(priceEl) ? document.getElementById(priceEl).value : 0) || 0);
+    return { qty: qty, price: price, total: Math.round(qty * price * 100) / 100 };
+};
+window._boxTypeChanged = function() {
+    const p = document.getElementById('verify-box-price');
+    if (p) p.value = window._boxCfg(window._verifyBoxType()).price;
+    if (typeof recalcVerifyTotal === 'function') recalcVerifyTotal();
+    if (typeof updateVerifyLogistics === 'function') updateVerifyLogistics();
+};
 
 window._bagTotalsFrom = function(qtyEl, priceEl) {
     const qty   = Math.max(0, Number(document.getElementById(qtyEl) ? document.getElementById(qtyEl).value : 0) || 0);
